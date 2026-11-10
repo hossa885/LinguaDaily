@@ -11,6 +11,14 @@ class Store(context: Context) {
         get() = p.getString("language", null)
         set(v) = p.edit().putString("language", v).apply()
 
+    var level: Level
+        get() = Level.of(p.getString("level", null))
+        set(v) = p.edit().putString("level", v.name).apply()
+
+    var register: Register
+        get() = Register.of(p.getString("register", null))
+        set(v) = p.edit().putString("register", v.name).apply()
+
     var female: Boolean
         get() = p.getBoolean("female", true)
         set(v) = p.edit().putBoolean("female", v).apply()
@@ -26,7 +34,7 @@ class Store(context: Context) {
     }
 
     fun addToHistory(lesson: Lesson): List<Lesson> {
-        val list = history().filterNot { it.id == lesson.id && it.lang == lesson.lang } + lesson
+        val list = history().filterNot { it.key == lesson.key } + lesson
         val arr = JSONArray().also { a -> list.forEach { a.put(it.toJson()) } }
         p.edit().putString("history", arr.toString()).apply()
         return list

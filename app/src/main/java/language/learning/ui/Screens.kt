@@ -77,6 +77,8 @@ import language.learning.LessonViewModel
 import language.learning.data.Catalog
 import language.learning.data.Languages
 import language.learning.data.Lesson
+import language.learning.data.Level
+import language.learning.data.Register
 import language.learning.speech.SpeechEngine
 import language.learning.speech.Step
 import language.learning.ui.theme.Gold
@@ -110,7 +112,11 @@ fun AppRoot(vm: LessonViewModel) {
 
     GradientBackground {
         if (vm.languageCode == null) {
-            LanguageScreen(onSubmit = { vm.submitLanguage(it) })
+            LanguageScreen(
+                initialLevel = vm.level,
+                initialRegister = vm.register,
+                onSubmit = { code, level, register -> vm.submitProfile(code, level, register) },
+            )
         } else {
             Scaffold(
                 containerColor = Color.Transparent,
@@ -176,9 +182,14 @@ private fun Title(text: String, sub: String? = null) {
 // ---------------------------------------------------------------- language selection
 
 @Composable
-private fun LanguageScreen(onSubmit: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+private fun LanguageScreen(
+    initialLevel: Level,
+    initialRegister: Register,
+    onSubmit: (String, Level, Register) -> Unit,
+) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var level by rememberSaveable { mutableStateOf(initialLevel) }
+    var register by rememberSaveable { mutableStateOf(initialRegister) }
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = Color.White, unfocusedTextColor = Color.White,
         focusedBorderColor = Mint, unfocusedBorderColor = Color.White.copy(0.4f),
@@ -205,34 +216,69 @@ private fun LanguageScreen(onSubmit: (String) -> Unit) {
         )
         Spacer(Modifier.height(32.dp))
 
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = selected?.let { Languages.nameOf(it) } ?: "",
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Language") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                colors = fieldColors,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.menuAnchor().fillMaxWidth(),
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                Languages.all.forEach { lang ->
-                    DropdownMenuItem(
-                        text = { Text(lang.name) },
-                        onClick = { selected = lang.code; expanded = false },
-                    )
-                }
-            }
-        }
+        Dropdown(
+            label = "Language",
+            value = selected?.let { Languages.nameOf(it) } ?: "",
+            options = Languages.all.map { it.code to it.name },
+            colors = fieldColors,
+            onSelect = { selected = it },
+        )
+        Spacer(Modifier.height(14.dp))
+        Dropdown(
+            label = "Your language level",
+            value = level.label,
+            options = Level.entries.map { it.name to it.label },
+            colors = fieldColors,
+            onSelect = { level = Level.of(it) },
+        )
+        Spacer(Modifier.height(14.dp))
+        Dropdown(
+            label = "Style of language",
+            value = register.label,
+            options = Register.entries.map { it.name to it.label },
+            colors = fieldColors,
+            onSelect = { register = Register.of(it) },
+        )
         Spacer(Modifier.height(24.dp))
         Button(
-            onClick = { selected?.let(onSubmit) },
+            onClick = { selected?.let { onSubmit(it, level, register) } },
             enabled = selected != null,
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Violet),
         ) { Text("Submit", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/** Read-only dropdown; options are (key, display label) pairs. */
+@Composable
+private fun Dropdown(
+    label: String,
+    value: String,
+    options: List<Pair<String, String>>,
+    colors: androidx.compose.material3.TextFieldColors,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            colors = colors,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.menuAnchor().fillMaxWidth(),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (key, text) ->
+                DropdownMenuItem(
+                    text = { Text(text) },
+                    onClick = { onSelect(key); expanded = false },
+                )
+            }
+        }
     }
 }
 
@@ -314,6 +360,7 @@ private fun WordCard(lesson: Lesson) {
             .padding(26.dp),
     ) {
         Text(lesson.langName.uppercase(), fontSize = 12.sp, letterSpacing = 2.sp, color = Color.White.copy(0.8f))
+        Text("${lesson.level} · ${Register.of(lesson.register).label}", fontSize = 12.sp, color = Color.White.copy(0.8f))
         Spacer(Modifier.height(10.dp))
         Text(lesson.word, fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, lineHeight = 50.sp)
         Spacer(Modifier.height(14.dp))
@@ -376,7 +423,8 @@ private fun MoreScreen(vm: LessonViewModel, speech: SpeechEngine) {
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp).padding(top = 20.dp)) {
         Title("More sentences", "Tap a card to hear it in ${Languages.nameOf(code)} and English")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
-            items(Catalog.entries) { e ->
+            items(Catalog.pool(vm.level)) { entry ->
+                val e = Catalog.textFor(entry, vm.register).let { (w, s) -> entry.copy(word = w, sentence = s) }
                 val translated by produceState<Pair<String, String>?>(null, code, e) {
                     val w = vm.translator.translate(e.word, code)
                     val s = vm.translator.translate(e.sentence, code)
@@ -417,7 +465,7 @@ private fun HistoryScreen(vm: LessonViewModel, onOpen: (Lesson) -> Unit) {
             Text("Nothing here yet. Your lessons will appear in this list.", color = Color.White.copy(0.7f))
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
-                items(vm.history, key = { "${it.lang}-${it.id}" }) { l ->
+                items(vm.history, key = { it.key }) { l ->
                     GlassCard(onClick = { onOpen(l) }) {
                         Text(l.langName.uppercase(), fontSize = 11.sp, letterSpacing = 2.sp, color = Gold)
                         Text(l.word, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)

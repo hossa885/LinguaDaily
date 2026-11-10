@@ -9,13 +9,18 @@ data class Lesson(
     val enWord: String, val enSentence: String,
     val deWord: String, val deSentence: String,
     val arWord: String, val arSentence: String,
+    val level: String = Level.A1.name, val register: String = Register.STANDARD.name,
 ) {
+    /** Identity in the history: the same entry at another level/register is a different lesson. */
+    val key get() = "$lang-$id-$level-$register"
+
     fun toJson() = JSONObject().apply {
         put("id", id); put("lang", lang); put("langName", langName)
         put("word", word); put("sentence", sentence)
         put("enWord", enWord); put("enSentence", enSentence)
         put("deWord", deWord); put("deSentence", deSentence)
         put("arWord", arWord); put("arSentence", arSentence)
+        put("level", level); put("register", register)
     }
 
     companion object {
@@ -25,6 +30,7 @@ data class Lesson(
             o.getString("enWord"), o.getString("enSentence"),
             o.getString("deWord"), o.getString("deSentence"),
             o.getString("arWord"), o.getString("arSentence"),
+            o.optString("level", Level.A1.name), o.optString("register", Register.STANDARD.name),
         )
     }
 }

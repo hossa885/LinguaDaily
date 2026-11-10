@@ -54,7 +54,8 @@ object Reminders {
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val word = Catalog.entries[store.counter % Catalog.entries.size].word
+        val pool = Catalog.pool(store.level)
+        val word = Catalog.textFor(pool[store.counter % pool.size], store.register).first
         val title = if (hour < 12) "Good morning! Your new word is ready" else "Good evening! Your new word is ready"
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher)
