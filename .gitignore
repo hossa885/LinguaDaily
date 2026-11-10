@@ -33,3 +33,14 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Not part of this app
+/dailycosts/
+/.remember/
+/.kotlin/
+/.idea/
+*.stackdump
+keystore.properties
+*.jks
+*.keystore
+local.properties
