@@ -26,19 +26,24 @@ object Reminders {
 
     /** Inexact alarm (no special permission); Android may shift it by a few minutes - "around" 10:00 / 18:00. */
     fun schedule(ctx: Context, hour: Int) {
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis() + 1000) add(Calendar.DAY_OF_YEAR, 1)
-        }
+        val triggerAt = nextTrigger(System.currentTimeMillis(), hour)
         val pi = PendingIntent.getBroadcast(
             ctx, hour,
             Intent(ctx, ReminderReceiver::class.java).putExtra("hour", hour),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
     }
+
+    /** Next time (epoch millis) at `hour`:00 that is more than a second after `now`. */
+    internal fun nextTrigger(now: Long, hour: Int): Long =
+        Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= now + 1000) add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
 
     fun notifyLesson(ctx: Context, hour: Int) {
         val store = Store(ctx)
@@ -74,13 +79,16 @@ object Reminders {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val hour = intent.getIntExtra("hour", 10)
+        // Re-arm first: if showing the notification fails, tomorrow's reminder must still be scheduled.
+        Reminders.schedule(ctx, hour)
         Reminders.notifyLesson(ctx, hour)
-        Reminders.schedule(ctx, hour) // next day
     }
 }
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Reminders.scheduleAll(ctx)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            Reminders.scheduleAll(ctx)
+        }
     }
 }

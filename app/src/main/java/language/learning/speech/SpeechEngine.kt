@@ -13,9 +13,15 @@ data class Step(val text: String, val lang: String)
  * Plays a list of (text, language) steps one after another using Android TextToSpeech,
  * switching language per step. Optionally loops until stop() is called.
  */
-class SpeechEngine(context: Context, private val onPlaying: (Boolean) -> Unit) {
+class SpeechEngine(
+    context: Context,
+    private val onMissingVoice: (String) -> Unit = {},
+    private val onPlaying: (Boolean) -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
-    private var ready = false
+    private val warned = mutableSetOf<String>()
+    private var spokenInPass = false
+    @Volatile private var ready = false
     private var token = 0
     var female = true
 
@@ -50,24 +56,37 @@ class SpeechEngine(context: Context, private val onPlaying: (Boolean) -> Unit) {
         stop()
         this.steps = steps
         this.loop = loop
+        spokenInPass = false
+        warned.clear()
         onPlaying(true)
         run(0)
     }
 
     private fun run(index: Int) {
         if (index >= steps.size) {
-            if (loop && steps.isNotEmpty()) run(0) else onPlaying(false)
+            // Only loop again if this pass actually spoke something; otherwise we would recurse forever.
+            if (loop && spokenInPass) {
+                spokenInPass = false
+                run(0)
+            } else {
+                onPlaying(false)
+            }
             return
         }
         val step = steps[index]
         val locale = Locale.Builder().setLanguage(step.lang).build()
         val avail = tts.setLanguage(locale)
         if (avail == TextToSpeech.LANG_MISSING_DATA || avail == TextToSpeech.LANG_NOT_SUPPORTED) {
+            if (warned.add(step.lang)) onMissingVoice(step.lang)
             run(index + 1) // no voice installed for this language: skip it
             return
         }
         applyVoice(locale)
-        tts.speak(step.text, TextToSpeech.QUEUE_FLUSH, null, "$token:$index")
+        if (tts.speak(step.text, TextToSpeech.QUEUE_FLUSH, null, "$token:$index") == TextToSpeech.ERROR) {
+            run(index + 1) // no callback will arrive for this step: move on
+            return
+        }
+        spokenInPass = true
     }
 
     /** Android has no official gender API, so look for "female"/"male" in voice names, else shift pitch. */

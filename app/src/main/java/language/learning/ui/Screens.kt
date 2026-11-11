@@ -5,6 +5,7 @@ package language.learning.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -18,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,10 +52,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +72,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -103,9 +111,17 @@ fun AppRoot(vm: LessonViewModel) {
     }
 
     var playing by remember { mutableStateOf(false) }
-    val speech = remember { SpeechEngine(context) { playing = it } }
+    val speech = remember {
+        SpeechEngine(
+            context,
+            onMissingVoice = { lang ->
+                val name = Languages.nameOf(lang).takeIf { it != lang } ?: lang
+                Toast.makeText(context, "No $name voice installed on this device - skipped.", Toast.LENGTH_SHORT).show()
+            },
+        ) { playing = it }
+    }
     DisposableEffect(Unit) { onDispose { speech.shutdown() } }
-    speech.female = vm.female
+    SideEffect { speech.female = vm.female }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(tab, vm.lesson, vm.languageCode) { speech.stop() }
@@ -126,7 +142,7 @@ fun AppRoot(vm: LessonViewModel) {
                             NavigationBarItem(
                                 selected = tab == i,
                                 onClick = { tab = i },
-                                icon = { Text(t.icon, fontSize = 22.sp) },
+                                icon = { Text(t.icon, fontSize = 22.sp, modifier = Modifier.clearAndSetSemantics {}) },
                                 label = { Text(t.label) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedTextColor = Color.White,
@@ -165,7 +181,7 @@ private fun GlassCard(
             .clip(shape)
             .background(Color.White.copy(alpha = 0.09f))
             .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(18.dp),
         content = content,
     )
@@ -239,6 +255,13 @@ private fun LanguageScreen(
             colors = fieldColors,
             onSelect = { register = Register.of(it) },
         )
+        if (register != Register.STANDARD) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Not every word has a ${register.label.lowercase()} variant - those lessons use standard language.",
+                color = Color.White.copy(0.65f), fontSize = 12.sp,
+            )
+        }
         Spacer(Modifier.height(24.dp))
         Button(
             onClick = { selected?.let { onSubmit(it, level, register) } },
@@ -256,7 +279,7 @@ private fun Dropdown(
     label: String,
     value: String,
     options: List<Pair<String, String>>,
-    colors: androidx.compose.material3.TextFieldColors,
+    colors: TextFieldColors,
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -378,9 +401,15 @@ private fun PlayControls(playing: Boolean, onToggle: () -> Unit) {
         Box(
             Modifier.size(84.dp).scale(if (playing) pulse else 1f).clip(CircleShape)
                 .background(Brush.linearGradient(listOf(Mint, Color(0xFF3BB3E8))))
-                .clickable(onClick = onToggle),
+                .clickable(role = Role.Button, onClick = onToggle)
+                .semantics { contentDescription = if (playing) "Stop repeating" else "Listen on repeat" },
             contentAlignment = Alignment.Center,
-        ) { Text(if (playing) "■" else "▶", fontSize = 34.sp, color = Color(0xFF14112B)) }
+        ) {
+            Text(
+                if (playing) "■" else "▶", fontSize = 34.sp, color = Color(0xFF14112B),
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             if (playing) "Repeating... tap to stop" else "Tap to listen on repeat",
@@ -422,34 +451,53 @@ private fun MoreScreen(vm: LessonViewModel, speech: SpeechEngine) {
     val code = vm.languageCode ?: return
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp).padding(top = 20.dp)) {
         Title("More sentences", "Tap a card to hear it in ${Languages.nameOf(code)} and English")
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
-            items(Catalog.pool(vm.level)) { entry ->
-                val e = Catalog.textFor(entry, vm.register).let { (w, s) -> entry.copy(word = w, sentence = s) }
-                val translated by produceState<Pair<String, String>?>(null, code, e) {
-                    val w = vm.translator.translate(e.word, code)
-                    val s = vm.translator.translate(e.sentence, code)
-                    value = if (w != null && s != null) w to s else null
-                }
-                GlassCard(onClick = {
-                    translated?.let { (w, s) ->
-                        speech.play(
-                            buildList {
-                                add(Step(w, code)); add(Step(s, code))
-                                if (code != "en") add(Step(e.sentence, "en"))
-                            },
-                            loop = false,
-                        )
-                    }
-                }) {
-                    if (translated == null) {
-                        Text("${e.word}  -  loading...", color = Color.White.copy(0.6f))
-                    } else {
-                        Text(translated!!.first, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(translated!!.second, fontSize = 16.sp, color = Color.White.copy(0.9f))
-                        Spacer(Modifier.height(6.dp))
-                        Text("${e.word} - ${e.sentence}", fontSize = 13.sp, color = Mint.copy(0.9f))
-                    }
-                }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(Catalog.pool(vm.level), key = { it.word }) { entry ->
+                val (word, sentence) = Catalog.textFor(entry, vm.register)
+                SentenceCard(vm, speech, code, word, sentence)
+            }
+        }
+    }
+}
+
+private sealed interface Translated {
+    data object Loading : Translated
+    data object Failed : Translated
+    data class Ok(val word: String, val sentence: String) : Translated
+}
+
+@Composable
+private fun SentenceCard(vm: LessonViewModel, speech: SpeechEngine, code: String, word: String, sentence: String) {
+    var attempt by remember { mutableIntStateOf(0) }
+    val state by produceState<Translated>(Translated.Loading, code, word, sentence, attempt) {
+        value = Translated.Loading
+        val w = vm.translator.translate(word, code)
+        val s = vm.translator.translate(sentence, code)
+        value = if (w != null && s != null) Translated.Ok(w, s) else Translated.Failed
+    }
+    GlassCard(onClick = {
+        when (val st = state) {
+            is Translated.Ok -> speech.play(
+                buildList {
+                    add(Step(st.word, code)); add(Step(st.sentence, code))
+                    if (code != "en") add(Step(sentence, "en"))
+                },
+                loop = false,
+            )
+            Translated.Failed -> attempt++ // tap to retry
+            Translated.Loading -> Unit
+        }
+    }) {
+        when (val st = state) {
+            Translated.Loading -> Text("$word  -  loading...", color = Color.White.copy(0.6f))
+            Translated.Failed -> Text(
+                "$word  -  could not load, tap to retry", color = Color.White.copy(0.6f),
+            )
+            is Translated.Ok -> {
+                Text(st.word, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(st.sentence, fontSize = 16.sp, color = Color.White.copy(0.9f))
+                Spacer(Modifier.height(6.dp))
+                Text("$word - $sentence", fontSize = 13.sp, color = Mint.copy(0.9f))
             }
         }
     }
@@ -464,7 +512,7 @@ private fun HistoryScreen(vm: LessonViewModel, onOpen: (Lesson) -> Unit) {
         if (vm.history.isEmpty()) {
             Text("Nothing here yet. Your lessons will appear in this list.", color = Color.White.copy(0.7f))
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(vm.history, key = { it.key }) { l ->
                     GlassCard(onClick = { onOpen(l) }) {
                         Text(l.langName.uppercase(), fontSize = 11.sp, letterSpacing = 2.sp, color = Gold)

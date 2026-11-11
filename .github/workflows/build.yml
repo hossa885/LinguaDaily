@@ -11,7 +11,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # needed to attach the APK to a release on tags
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -25,10 +25,13 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Build debug APK
+      - name: Run unit tests
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --console=plain
+          ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --console=plain
 
       - name: Name the APK
         run: cp app/build/outputs/apk/debug/app-debug.apk LinguaDaily.apk
@@ -39,8 +42,19 @@ jobs:
           name: LinguaDaily-debug-apk
           path: LinguaDaily.apk
 
-      - name: Attach APK to GitHub release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    # Write access is only granted here, and only for tag builds.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LinguaDaily-debug-apk
+
+      - name: Attach APK to GitHub release
         uses: softprops/action-gh-release@v2
         with:
           files: LinguaDaily.apk

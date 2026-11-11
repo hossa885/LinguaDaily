@@ -28,15 +28,20 @@ class Store(context: Context) {
         get() = p.getInt("counter", 0)
         set(v) = p.edit().putInt("counter", v).apply()
 
-    fun history(): List<Lesson> {
+    /** Corrupt or unreadable entries are dropped instead of crashing the app on start. */
+    fun history(): List<Lesson> = runCatching {
         val arr = JSONArray(p.getString("history", "[]"))
-        return (0 until arr.length()).map { Lesson.fromJson(arr.getJSONObject(it)) }
-    }
+        (0 until arr.length()).mapNotNull { i -> runCatching { Lesson.fromJson(arr.getJSONObject(i)) }.getOrNull() }
+    }.getOrDefault(emptyList())
 
     fun addToHistory(lesson: Lesson): List<Lesson> {
-        val list = history().filterNot { it.key == lesson.key } + lesson
+        val list = (history().filterNot { it.key == lesson.key } + lesson).takeLast(MAX_HISTORY)
         val arr = JSONArray().also { a -> list.forEach { a.put(it.toJson()) } }
         p.edit().putString("history", arr.toString()).apply()
         return list
+    }
+
+    private companion object {
+        const val MAX_HISTORY = 200
     }
 }

@@ -9,6 +9,9 @@ data class Entry(
 )
 
 object Catalog {
+    /** The first entries of `basic` are A1, the rest A2. */
+    private const val A1_ENTRY_COUNT = 12
+
     private val basic = listOf(
         Entry("Hello", "Hello, how are you today?", "Hallo", "Hallo, wie geht es dir heute?", "مرحبا", "مرحبا، كيف حالك اليوم؟"),
         Entry("Thank you", "Thank you very much for your help.", "Danke", "Vielen Dank für deine Hilfe.", "شكرا", "شكرا جزيلا على مساعدتك."),
@@ -34,7 +37,7 @@ object Catalog {
         Entry("Coffee", "I drink coffee every morning.", "Kaffee", "Ich trinke jeden Morgen Kaffee.", "قهوة", "أشرب القهوة كل صباح."),
         Entry("Travel", "I want to travel around the world.", "Reisen", "Ich möchte um die Welt reisen.", "سفر", "أريد أن أسافر حول العالم."),
         Entry("Dream", "Follow your dreams and never give up.", "Traum", "Folge deinen Träumen und gib nie auf.", "حلم", "اتبع أحلامك ولا تستسلم أبدا."),
-    ).mapIndexed { i, e -> e.copy(level = if (i < 12) Level.A1 else Level.A2) }
+    ).mapIndexed { i, e -> e.copy(level = if (i < A1_ENTRY_COUNT) Level.A1 else Level.A2) }
 
     private val advanced = listOf(
         Entry("Opportunity", "I see a great opportunity in this project.", "Gelegenheit", "Ich sehe in diesem Projekt eine große Chance.", "فرصة", "أرى فرصة كبيرة في هذا المشروع.", Level.B1),
@@ -105,6 +108,10 @@ object Catalog {
     /** English (word, sentence) of an entry in the requested register. */
     fun textFor(e: Entry, register: Register): Pair<String, String> =
         variants[e.word]?.get(register) ?: (e.word to e.sentence)
+
+    /** The register that is really applied to an entry: its own if a variant exists, else STANDARD. */
+    fun effectiveRegister(e: Entry, register: Register): Register =
+        if (variants[e.word]?.containsKey(register) == true) register else Register.STANDARD
 
     /** English text -> (German, Arabic), for both words and sentences. */
     private val bundled: Map<String, Pair<String, String>> = buildMap {
