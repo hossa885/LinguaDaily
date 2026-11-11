@@ -41,7 +41,23 @@ class Store(context: Context) {
         return list
     }
 
+    fun idiomHistory(): List<IdiomRecord> = runCatching {
+        val arr = JSONArray(p.getString("idiomHistory", "[]"))
+        (0 until arr.length()).mapNotNull { i -> runCatching { IdiomRecord.fromJson(arr.getJSONObject(i)) }.getOrNull() }
+    }.getOrDefault(emptyList())
+
+    /** One entry per day and language; a newer one replaces the older. */
+    @Synchronized
+    fun addIdiom(r: IdiomRecord): List<IdiomRecord> {
+        val list = (idiomHistory().filterNot { it.date == r.date && it.lang == r.lang } + r)
+            .sortedBy { it.date }.takeLast(MAX_IDIOMS)
+        val arr = JSONArray().also { a -> list.forEach { a.put(it.toJson()) } }
+        p.edit().putString("idiomHistory", arr.toString()).apply()
+        return list
+    }
+
     private companion object {
+        const val MAX_IDIOMS = 400
         const val MAX_HISTORY = 200
     }
 }

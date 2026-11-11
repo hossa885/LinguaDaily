@@ -81,8 +81,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import language.learning.LessonViewModel
 import language.learning.data.Catalog
+import language.learning.data.IdiomRecord
 import language.learning.data.Languages
 import language.learning.data.Lesson
 import language.learning.data.Level
@@ -96,7 +98,7 @@ import language.learning.ui.theme.Pink
 import language.learning.ui.theme.Violet
 
 private enum class Tab(val label: String, val icon: String) {
-    Today("Today", "🌟"), More("More", "📚"), History("History", "🕘")
+    Today("Today", "🌟"), Idiom("Idiom", "💬"), More("More", "📚"), History("History", "🕘")
 }
 
 @Composable
@@ -156,7 +158,8 @@ fun AppRoot(vm: LessonViewModel) {
             ) { pad ->
                 Box(Modifier.padding(pad).fillMaxSize()) {
                     when (Tab.entries[tab]) {
-                        Tab.Today -> LessonScreen(vm, speech, playing, onMore = { tab = 1 })
+                        Tab.Today -> LessonScreen(vm, speech, playing, onMore = { tab = Tab.More.ordinal })
+                        Tab.Idiom -> IdiomScreen(vm, speech, playing)
                         Tab.More -> MoreScreen(vm, speech)
                         Tab.History -> HistoryScreen(vm, onOpen = { vm.open(it); tab = 0 })
                     }
@@ -441,6 +444,191 @@ private fun TranslationRow(code: String, word: String, sentence: String) {
             Text(word, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             Text(sentence, fontSize = 14.sp, color = Color.White.copy(0.75f))
         }
+    }
+}
+
+// ---------------------------------------------------------------- idiom of the day
+
+private sealed interface IdiomState {
+    data object Loading : IdiomState
+    data object Failed : IdiomState
+    data class Ok(val text: String, val meaning: String) : IdiomState
+}
+
+@Composable
+private fun IdiomScreen(vm: LessonViewModel, speech: SpeechEngine, playing: Boolean) {
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.statusBarsPadding().padding(horizontal = 20.dp).padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(false to "Today", true to "History").forEach { (h, label) ->
+                FilterChip(
+                    selected = showHistory == h,
+                    onClick = { showHistory = h },
+                    label = { Text(label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White.copy(0.8f),
+                        selectedContainerColor = Violet,
+                        selectedLabelColor = Color.White,
+                    ),
+                )
+            }
+        }
+        if (showHistory) IdiomHistory(vm, speech, playing) else IdiomToday(vm, speech, playing)
+    }
+}
+
+private fun monthTitle(ym: String): String = runCatching {
+    val m = java.time.YearMonth.parse(ym)
+    m.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) + " " + m.year
+}.getOrDefault(ym)
+
+@Composable
+private fun IdiomHistory(vm: LessonViewModel, speech: SpeechEngine, playing: Boolean) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 12.dp)) {
+        Title("Idiom history", "Your idioms, month by month")
+        if (vm.idiomHistory.isEmpty()) {
+            Text("Nothing here yet. Open today's idiom and it will be saved here.", color = Color.White.copy(0.7f))
+            return
+        }
+        val byMonth = vm.idiomHistory.groupBy { it.month } // already newest first
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            byMonth.forEach { (month, records) ->
+                item(key = "h-$month") {
+                    Text(
+                        monthTitle(month), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Gold,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                items(records, key = { "${it.date}-${it.lang}" }) { r ->
+                    GlassCard(onClick = {
+                        if (playing) speech.stop() else speech.play(
+                            buildList {
+                                if (r.lang != "en") { add(Step(r.tText, r.lang)); add(Step(r.tMeaning, r.lang)) }
+                                add(Step(r.text, "en")); add(Step(r.meaning, "en"))
+                            },
+                            loop = false,
+                        )
+                    }) {
+                        Text("${r.date} · ${Languages.nameOf(r.lang).uppercase()}", fontSize = 11.sp, letterSpacing = 1.sp, color = Gold)
+                        if (r.lang != "en") {
+                            Text(r.tText, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(r.tMeaning, fontSize = 15.sp, color = Color.White.copy(0.85f))
+                        }
+                        Text("${r.text} - ${r.meaning}", fontSize = 13.sp, color = Mint.copy(0.9f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IdiomToday(vm: LessonViewModel, speech: SpeechEngine, playing: Boolean) {
+    val code = vm.languageCode ?: return
+    val today = remember { java.time.LocalDate.now() }
+    val idiom = remember(today) { language.learning.data.Idioms.of(today) }
+    var attempt by remember { mutableIntStateOf(0) }
+
+    // Translations into the chosen language, plus German and Arabic like the daily lesson.
+    val langs = remember(code) { listOf(code, "de", "ar").distinct().filter { it != "en" } }
+    val states by produceState<Map<String, IdiomState>>(emptyMap(), code, attempt) {
+        value = langs.associateWith { IdiomState.Loading }
+        // Languages load in parallel (the translator itself caps concurrent requests).
+        kotlinx.coroutines.coroutineScope {
+            for (lang in langs) launch {
+                val t = vm.translator.translate(idiom.text, lang)
+                val m = vm.translator.translate(idiom.meaning, lang)
+                val result = if (t != null && m != null) IdiomState.Ok(t, m) else IdiomState.Failed
+                value = value + (lang to result)
+            }
+        }
+    }
+
+    val own = states[code] as? IdiomState.Ok
+    LaunchedEffect(own, code) {
+        if (code == "en" || own != null) {
+            vm.recordIdiom(
+                IdiomRecord(
+                    today.toString(), code, idiom.text, idiom.meaning,
+                    own?.text ?: idiom.text, own?.meaning ?: idiom.meaning,
+                ),
+            )
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    ) {
+        Title("Idiom of the day", "A new expression every day")
+
+        val shape = RoundedCornerShape(30.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(shape)
+                .background(Brush.linearGradient(listOf(Violet, Color(0xFFB04FD6), Pink)))
+                .padding(26.dp),
+        ) {
+            Text(Languages.nameOf(code).uppercase(), fontSize = 12.sp, letterSpacing = 2.sp, color = Color.White.copy(0.8f))
+            Spacer(Modifier.height(10.dp))
+            when {
+                code == "en" -> {
+                    Text(idiom.text, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, lineHeight = 40.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(idiom.meaning, fontSize = 18.sp, color = Color.White.copy(0.95f), lineHeight = 26.sp)
+                }
+                own != null -> {
+                    Text(own.text, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, lineHeight = 40.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(own.meaning, fontSize = 18.sp, color = Color.White.copy(0.95f), lineHeight = 26.sp)
+                }
+                states[code] == IdiomState.Failed -> {
+                    Text("Could not load the translation. Check your internet connection and try again.", color = Color.White)
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = { attempt++ }) { Text("Try again") }
+                }
+                else -> CircularProgressIndicator(color = Mint)
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        val steps = buildList {
+            if (code == "en") {
+                add(Step(idiom.text, "en")); add(Step(idiom.meaning, "en"))
+            } else {
+                own?.let { add(Step(it.text, code)); add(Step(it.meaning, code)) }
+                add(Step(idiom.text, "en")); add(Step(idiom.meaning, "en"))
+            }
+            for (lang in listOf("de", "ar")) {
+                val ok = states[lang] as? IdiomState.Ok
+                if (lang != code && ok != null) { add(Step(ok.text, lang)); add(Step(ok.meaning, lang)) }
+            }
+        }
+        PlayControls(playing, onToggle = { if (playing) speech.stop() else speech.play(steps, loop = false) })
+        Spacer(Modifier.height(20.dp))
+
+        GlassCard {
+            Text("Translations", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Gold)
+            Spacer(Modifier.height(10.dp))
+            TranslationRow("EN", idiom.text, idiom.meaning)
+            for (lang in listOf("de", "ar")) {
+                val ok = states[lang] as? IdiomState.Ok
+                if (lang != code) {
+                    if (ok != null) TranslationRow(lang.uppercase(), ok.text, ok.meaning)
+                    else Text(
+                        if (states[lang] == IdiomState.Failed) "${lang.uppercase()}: could not load" else "${lang.uppercase()}: loading...",
+                        color = Color.White.copy(0.6f), modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Idioms are not meant literally - the translation may differ from the usual expression in that language.",
+                fontSize = 12.sp, color = Color.White.copy(0.55f),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 

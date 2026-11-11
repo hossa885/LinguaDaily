@@ -96,17 +96,31 @@ class SpeechEngine(
         } catch (e: Exception) {
             emptyList()
         }
-        val match = voices.firstOrNull {
-            val n = it.name.lowercase()
-            if (female) n.contains("female") else n.contains("male") && !n.contains("female")
+        fun isFemale(v: android.speech.tts.Voice): Boolean? {
+            val n = v.name.lowercase() + " " + v.features.joinToString(" ").lowercase()
+            return when {
+                n.contains("female") -> true
+                n.contains("male") -> false
+                // Google TTS names look like "en-us-x-iom-local"; these variant codes are known male voices.
+                MALE_VARIANTS.any { n.contains("-x-$it-") } -> false
+                else -> null
+            }
         }
+        val match = voices.firstOrNull { isFemale(it) == female }
         if (match != null) {
             tts.voice = match
             tts.setPitch(1.0f)
         } else {
-            tts.setPitch(if (female) 1.15f else 0.75f)
+            // Unknown gender: fall back to the engine's default voice for this language and shift pitch hard,
+            // otherwise the previously selected (female) voice would stay active.
+            (voices.firstOrNull { it.name == tts.defaultVoice?.name } ?: tts.defaultVoice)?.let { tts.voice = it }
+            tts.setPitch(if (female) 1.2f else 0.5f)
         }
         tts.setSpeechRate(0.85f) // slow & gentle
+    }
+
+    private companion object {
+        val MALE_VARIANTS = setOf("iol", "iom", "tpd", "frb", "gbd", "gbb", "dea", "deb", "ese", "esd", "itb", "itd")
     }
 
     fun stop() {

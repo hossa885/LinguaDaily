@@ -10,8 +10,10 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import language.learning.data.Catalog
+import language.learning.data.IdiomRecord
 import language.learning.data.Languages
 import language.learning.data.Lesson
 import language.learning.data.Level
@@ -40,6 +42,7 @@ class LessonViewModel(app: Application) : AndroidViewModel(app) {
     var female by mutableStateOf(store.female)
         private set
     val history = mutableStateListOf<Lesson>()
+    val idiomHistory = mutableStateListOf<IdiomRecord>()
 
     /** Identifies the lesson that is loaded or currently loading; prevents duplicate loads. */
     private var requestedKey: String? = null
@@ -49,6 +52,23 @@ class LessonViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { store.history() }
             if (history.isEmpty()) history.addAll(saved.reversed())
+            val idioms = withContext(Dispatchers.IO) { store.idiomHistory() }
+            if (idiomHistory.isEmpty()) idiomHistory.addAll(idioms.reversed())
+        }
+    }
+
+    private val idiomLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Saves an idiom; calls are serialized (so results apply in order) and unchanged records are skipped. */
+    fun recordIdiom(r: IdiomRecord) {
+        if (idiomHistory.any { it == r }) return // already saved: no write, no list churn
+        viewModelScope.launch {
+            idiomLock.withLock {
+                if (idiomHistory.any { it == r }) return@withLock
+                val updated = withContext(Dispatchers.IO) { store.addIdiom(r) }
+                idiomHistory.clear()
+                idiomHistory.addAll(updated.reversed())
+            }
         }
     }
 

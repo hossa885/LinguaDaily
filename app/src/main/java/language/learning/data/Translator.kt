@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -33,30 +34,58 @@ class Translator(context: Context) {
         }
     }
 
+    /** Tries MyMemory first, then a second provider (MyMemory has a small daily quota per IP). */
     private fun fetch(english: String, target: String, key: String): String? {
-        var conn: HttpURLConnection? = null
-        return try {
-            val q = URLEncoder.encode(english, "UTF-8")
-            val pair = URLEncoder.encode("en|$target", "UTF-8")
-            conn = URL("https://api.mymemory.translated.net/get?q=$q&langpair=$pair")
-                .openConnection() as HttpURLConnection
+        val result = attempt("MyMemory", target) { myMemory(english, target) }
+            ?: attempt("Google", target) { google(english, target) }
+        result?.let { store(key, it) }
+        return result
+    }
+
+    private inline fun attempt(name: String, target: String, block: () -> String?): String? = try {
+        block()?.trim()?.takeIf { it.isNotBlank() }
+            .also { if (it == null) Log.w(TAG, "$name returned no translation for $target") }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "$name translation to $target failed", e)
+        null
+    }
+
+    private fun myMemory(english: String, target: String): String? {
+        val q = URLEncoder.encode(english, "UTF-8")
+        val pair = URLEncoder.encode("en|$target", "UTF-8")
+        val body = get("https://api.mymemory.translated.net/get?q=$q&langpair=$pair")
+        val json = JSONObject(body)
+        if (json.optInt("responseStatus") != 200) return null // 429 = quota used up, 403 = bad language
+        val text = json.getJSONObject("responseData").getString("translatedText")
+        if (text.startsWith("MYMEMORY WARNING", ignoreCase = true)) return null
+        return Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString()
+    }
+
+    private fun google(english: String, target: String): String? {
+        val q = URLEncoder.encode(english, "UTF-8")
+        val body = get("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=$target&dt=t&q=$q")
+        val parts = JSONArray(body).getJSONArray(0)
+        return buildString {
+            for (i in 0 until parts.length()) {
+                val seg = parts.optJSONArray(i) ?: continue
+                if (!seg.isNull(0)) append(seg.getString(0)) // null segments must not become the text "null"
+            }
+        }
+    }
+
+    private fun get(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val text = json.getJSONObject("responseData").getString("translatedText")
-            val clean = Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString().trim()
-            if (json.optInt("responseStatus") == 200 && clean.isNotBlank()) {
-                store(key, clean)
-                clean
-            } else null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Translation to $target failed", e)
-            null
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) LinguaDaily")
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code")
+            return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
-            conn?.disconnect()
+            conn.disconnect()
         }
     }
 
