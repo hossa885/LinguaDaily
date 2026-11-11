@@ -106,15 +106,15 @@ class SpeechEngine(
                 else -> null
             }
         }
-        val match = voices.firstOrNull { isFemale(it) == female }
+        // Female: any voice not known to be male (most default voices are female). Male: only known male voices.
+        val match = voices.firstOrNull { if (female) isFemale(it) != false else isFemale(it) == false }
         if (match != null) {
             tts.voice = match
             tts.setPitch(1.0f)
         } else {
-            // Unknown gender: fall back to the engine's default voice for this language and shift pitch hard,
-            // otherwise the previously selected (female) voice would stay active.
-            (voices.firstOrNull { it.name == tts.defaultVoice?.name } ?: tts.defaultVoice)?.let { tts.voice = it }
-            tts.setPitch(if (female) 1.2f else 0.5f)
+            // Unknown gender: keep the language's own default voice (setLanguage() in run() just reset it).
+            // Never use tts.defaultVoice here - that is the device-language voice and mispronounces other languages.
+            tts.setPitch(if (female) 1.0f else 0.6f)
         }
         tts.setSpeechRate(0.85f) // slow & gentle
     }

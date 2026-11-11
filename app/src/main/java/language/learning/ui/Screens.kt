@@ -593,17 +593,14 @@ private fun IdiomToday(vm: LessonViewModel, speech: SpeechEngine, playing: Boole
         }
 
         Spacer(Modifier.height(20.dp))
+        // Main language first, then the other three (German, English, Arabic), skipping the chosen one.
+        val others = listOf("de", "en", "ar").filter { it != code }
+        fun textFor(lang: String): Pair<String, String>? =
+            if (lang == "en") idiom.text to idiom.meaning
+            else (states[lang] as? IdiomState.Ok)?.let { it.text to it.meaning }
         val steps = buildList {
-            if (code == "en") {
-                add(Step(idiom.text, "en")); add(Step(idiom.meaning, "en"))
-            } else {
-                own?.let { add(Step(it.text, code)); add(Step(it.meaning, code)) }
-                add(Step(idiom.text, "en")); add(Step(idiom.meaning, "en"))
-            }
-            for (lang in listOf("de", "ar")) {
-                val ok = states[lang] as? IdiomState.Ok
-                if (lang != code && ok != null) { add(Step(ok.text, lang)); add(Step(ok.meaning, lang)) }
-            }
+            textFor(code)?.let { add(Step(it.first, code)); add(Step(it.second, code)) }
+            for (lang in others) textFor(lang)?.let { add(Step(it.first, lang)); add(Step(it.second, lang)) }
         }
         PlayControls(playing, onToggle = { if (playing) speech.stop() else speech.play(steps, loop = false) })
         Spacer(Modifier.height(20.dp))
@@ -611,16 +608,13 @@ private fun IdiomToday(vm: LessonViewModel, speech: SpeechEngine, playing: Boole
         GlassCard {
             Text("Translations", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Gold)
             Spacer(Modifier.height(10.dp))
-            TranslationRow("EN", idiom.text, idiom.meaning)
-            for (lang in listOf("de", "ar")) {
-                val ok = states[lang] as? IdiomState.Ok
-                if (lang != code) {
-                    if (ok != null) TranslationRow(lang.uppercase(), ok.text, ok.meaning)
-                    else Text(
-                        if (states[lang] == IdiomState.Failed) "${lang.uppercase()}: could not load" else "${lang.uppercase()}: loading...",
-                        color = Color.White.copy(0.6f), modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                }
+            for (lang in others) {
+                val t = textFor(lang)
+                if (t != null) TranslationRow(lang.uppercase(), t.first, t.second)
+                else Text(
+                    if (states[lang] == IdiomState.Failed) "${lang.uppercase()}: could not load" else "${lang.uppercase()}: loading...",
+                    color = Color.White.copy(0.6f), modifier = Modifier.padding(vertical = 8.dp),
+                )
             }
             Spacer(Modifier.height(6.dp))
             Text(
