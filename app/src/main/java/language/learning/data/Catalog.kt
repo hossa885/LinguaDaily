@@ -50,7 +50,7 @@ object Catalog {
         Entry("Resilience", "Her resilience in hardship inspired everyone.", "Widerstandsfähigkeit", "Ihre Widerstandsfähigkeit in schweren Zeiten inspirierte alle.", "صمود", "صمودها في الشدائد ألهم الجميع.", Level.C2),
     )
 
-    val entries = basic + advanced
+    val entries = basic + advanced + MoreWords.entries
 
     /**
      * Lessons for a level: the level itself plus the one below it (so B1 repeats some A2 material).
@@ -58,6 +58,18 @@ object Catalog {
      */
     fun pool(level: Level): List<Entry> =
         entries.filter { it.level == level || it.level.ordinal == level.ordinal - 1 }.ifEmpty { entries }
+
+    /**
+     * The next word to teach: the first word of the level's own pool that was never shown, then unseen words
+     * from the nearest other levels. Only when every word has been shown does it start over from the pool.
+     */
+    fun pickNext(level: Level, used: Set<String>): Entry {
+        val own = pool(level)
+        own.firstOrNull { it.word !in used }?.let { return it }
+        entries.filter { it.word !in used }
+            .minByOrNull { kotlin.math.abs(it.level.ordinal - level.ordinal) }?.let { return it }
+        return own.first()
+    }
 
     /** Register-specific English (word, sentence) for some entries; others fall back to standard. */
     private val variants: Map<String, Map<Register, Pair<String, String>>> = mapOf(
@@ -125,5 +137,5 @@ object Catalog {
         "de" -> bundled[english]?.first
         "ar" -> bundled[english]?.second
         else -> null
-    }
+    }?.takeIf { it.isNotBlank() } // extra words have no bundled German/Arabic: they are translated online
 }

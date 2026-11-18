@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import language.learning.data.Catalog
+import language.learning.data.DailyWord
 import language.learning.data.IdiomRecord
 import language.learning.data.Languages
 import language.learning.data.Lesson
@@ -21,6 +22,7 @@ import language.learning.data.Register
 import language.learning.data.Store
 import language.learning.data.Translator
 import language.learning.notify.Reminders
+import java.time.LocalDate
 
 class LessonViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -91,6 +93,9 @@ class LessonViewModel(app: Application) : AndroidViewModel(app) {
         languageCode = null
     }
 
+    /** Base words taught so far (used for the review list). */
+    fun learnedWords(): Set<String> = store.usedWords
+
     fun setVoice(female: Boolean) {
         this.female = female
         store.female = female
@@ -99,9 +104,8 @@ class LessonViewModel(app: Application) : AndroidViewModel(app) {
     /** Load the lesson that is currently due (called on start and when a notification is tapped). */
     fun refresh() {
         val code = languageCode ?: return
-        val id = store.counter
-        if (requestedKey == requestKey(id, code)) return // already shown or already loading
-        showLesson(id, code)
+        if (requestedKey == requestKey(code)) return // already shown or already loading
+        showLesson(code)
     }
 
     fun open(l: Lesson) {
@@ -111,22 +115,21 @@ class LessonViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retry() {
         val code = languageCode ?: return
-        showLesson(store.counter, code)
+        showLesson(code)
     }
 
-    private fun requestKey(id: Int, code: String) = "$id|$code|${level.name}|${register.name}"
+    private fun requestKey(code: String) = "${LocalDate.now()}|$code|${level.name}|${register.name}"
 
-    private fun showLesson(id: Int, code: String) {
-        val key = requestKey(id, code)
+    private fun showLesson(code: String) {
+        val key = requestKey(code)
         requestedKey = key
         loadJob?.cancel()
-        val level = level
         val register = register
         loadJob = viewModelScope.launch {
             loading = true
             error = null
-            val pool = Catalog.pool(level)
-            val e = pool[id % pool.size]
+            val e = DailyWord.forDate(store, LocalDate.now())
+            val id = Catalog.entries.indexOf(e)
             val (enWord, enSentence) = Catalog.textFor(e, register)
             val word = translator.translate(enWord, code)
             val sentence = translator.translate(enSentence, code)
@@ -138,9 +141,10 @@ class LessonViewModel(app: Application) : AndroidViewModel(app) {
                 // Bundled German/Arabic are standard-register; for slang etc. translate the variant, fall back if offline.
                 val styled = enWord != e.word
                 suspend fun side(lang: String, w: String, s: String): Pair<String, String> = when {
-                    !styled -> w to s
                     lang == code -> word to sentence // already translated above
-                    else -> (translator.translate(enWord, lang) ?: w) to (translator.translate(enSentence, lang) ?: s)
+                    !styled && w.isNotBlank() -> w to s // bundled translation
+                    else -> (translator.translate(enWord, lang) ?: w.ifBlank { enWord }) to
+                        (translator.translate(enSentence, lang) ?: s.ifBlank { enSentence })
                 }
                 val (deWord, deSentence) = side("de", e.deWord, e.deSentence)
                 val (arWord, arSentence) = side("ar", e.arWord, e.arSentence)

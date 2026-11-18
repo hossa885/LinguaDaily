@@ -23,10 +23,26 @@ class Store(context: Context) {
         get() = p.getBoolean("female", true)
         set(v) = p.edit().putBoolean("female", v).apply()
 
-    /** Index of the lesson currently "due". Advanced by every notification. */
-    var counter: Int
-        get() = p.getInt("counter", 0)
-        set(v) = p.edit().putInt("counter", v).apply()
+    /** Base words (English) already taught, so a word is never taught twice until the whole catalog is used up. */
+    var usedWords: Set<String>
+        get() = runCatching {
+            val arr = JSONArray(p.getString("usedWords", "[]"))
+            (0 until arr.length()).map { arr.getString(it) }.toSet()
+        }.getOrDefault(emptySet())
+        set(v) = p.edit().putString("usedWords", JSONArray(v.toList()).toString()).apply()
+
+    /** The word picked for [dailyDate] at [dailyLevel], so every call on the same day returns the same word. */
+    var dailyDate: String?
+        get() = p.getString("dailyDate", null)
+        set(v) = p.edit().putString("dailyDate", v).apply()
+
+    var dailyLevel: String?
+        get() = p.getString("dailyLevel", null)
+        set(v) = p.edit().putString("dailyLevel", v).apply()
+
+    var dailyWord: String?
+        get() = p.getString("dailyWord", null)
+        set(v) = p.edit().putString("dailyWord", v).apply()
 
     /** Corrupt or unreadable entries are dropped instead of crashing the app on start. */
     fun history(): List<Lesson> = runCatching {

@@ -12,7 +12,7 @@ data class Lesson(
     val level: String = Level.A1.name, val register: String = Register.STANDARD.name,
 ) {
     /** Identity in the history: the same entry at another level/register is a different lesson. */
-    val key get() = "$lang-$id-$level-$register"
+    val key get() = "$lang-$enWord-$level-$register" // independent of id
 
     fun toJson() = JSONObject().apply {
         put("id", id); put("lang", lang); put("langName", langName)

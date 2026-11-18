@@ -88,8 +88,12 @@ import language.learning.data.IdiomRecord
 import language.learning.data.Languages
 import language.learning.data.Lesson
 import language.learning.data.Level
+import language.learning.data.Pronunciation
+import language.learning.data.PronunciationResult
 import language.learning.data.Register
+import language.learning.speech.ListenState
 import language.learning.speech.SpeechEngine
+import language.learning.speech.SpeechListener
 import language.learning.speech.Step
 import language.learning.ui.theme.Gold
 import language.learning.ui.theme.GradientBackground
@@ -98,7 +102,7 @@ import language.learning.ui.theme.Pink
 import language.learning.ui.theme.Violet
 
 private enum class Tab(val label: String, val icon: String) {
-    Today("Today", "🌟"), Idiom("Idiom", "💬"), More("More", "📚"), History("History", "🕘")
+    Today("Today", "🌟"), Idiom("Idiom", "💬"), Speak("Speak", "🎤"), More("More", "📚"), History("History", "🕘")
 }
 
 @Composable
@@ -160,6 +164,7 @@ fun AppRoot(vm: LessonViewModel) {
                     when (Tab.entries[tab]) {
                         Tab.Today -> LessonScreen(vm, speech, playing, onMore = { tab = Tab.More.ordinal })
                         Tab.Idiom -> IdiomScreen(vm, speech, playing)
+                        Tab.Speak -> SpeakScreen(vm, speech, playing)
                         Tab.More -> MoreScreen(vm, speech)
                         Tab.History -> HistoryScreen(vm, onOpen = { vm.open(it); tab = 0 })
                     }
@@ -313,8 +318,8 @@ private fun Dropdown(
 private fun Lesson.steps(): List<Step> = buildList {
     add(Step(word, lang)); add(Step(sentence, lang))
     if (lang != "en") { add(Step(enWord, "en")); add(Step(enSentence, "en")) }
-    if (lang != "de") { add(Step(deWord, "de")); add(Step(deSentence, "de")) }
-    if (lang != "ar") { add(Step(arWord, "ar")); add(Step(arSentence, "ar")) }
+    if (lang != "de" && deWord.isNotBlank()) { add(Step(deWord, "de")); add(Step(deSentence, "de")) }
+    if (lang != "ar" && arWord.isNotBlank()) { add(Step(arWord, "ar")); add(Step(arSentence, "ar")) }
 }
 
 @Composable
@@ -427,8 +432,8 @@ private fun TranslationsCard(l: Lesson) {
         Text("Translations", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Gold)
         Spacer(Modifier.height(10.dp))
         TranslationRow("EN", l.enWord, l.enSentence)
-        TranslationRow("DE", l.deWord, l.deSentence)
-        TranslationRow("AR", l.arWord, l.arSentence)
+        if (l.deWord.isNotBlank()) TranslationRow("DE", l.deWord, l.deSentence)
+        if (l.arWord.isNotBlank()) TranslationRow("AR", l.arWord, l.arSentence)
     }
 }
 
@@ -626,15 +631,149 @@ private fun IdiomToday(vm: LessonViewModel, speech: SpeechEngine, playing: Boole
     }
 }
 
+// ---------------------------------------------------------------- pronunciation practice
+
+@Composable
+private fun SpeakScreen(vm: LessonViewModel, speech: SpeechEngine, playing: Boolean) {
+    val context = LocalContext.current
+    val lesson = vm.lesson
+    var sentenceMode by rememberSaveable { mutableStateOf(false) }
+    var state by remember { mutableStateOf<ListenState>(ListenState.Idle) }
+    val listener = remember { SpeechListener(context) { state = it } }
+    DisposableEffect(Unit) { onDispose { listener.cancel() } }
+
+    val target = lesson?.let { if (sentenceMode) it.sentence else it.word }
+    // A new target (other lesson, word/sentence switch) invalidates the previous result.
+    LaunchedEffect(target, lesson?.lang) { listener.cancel(); state = ListenState.Idle }
+
+    fun begin() {
+        val l = lesson ?: return
+        speech.stop()
+        listener.start(l.lang)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) begin() else state = ListenState.Failed("Microphone permission is needed to check your pronunciation.")
+    }
+    fun onMicTap() {
+        if (state is ListenState.Listening) { listener.cancel(); state = ListenState.Idle; return }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
+        else permission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Title("Speak", "Listen, say it yourself, get feedback")
+        if (lesson == null || target == null) {
+            GlassCard { Text("Today's lesson is not loaded yet. Open the Today tab first.", color = Color.White) }
+            return@Column
+        }
+        Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(false to "Word", true to "Sentence").forEach { (isSentence, label) ->
+                FilterChip(
+                    selected = sentenceMode == isSentence,
+                    onClick = { sentenceMode = isSentence },
+                    label = { Text(label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White.copy(0.8f),
+                        selectedContainerColor = Violet,
+                        selectedLabelColor = Color.White,
+                    ),
+                )
+            }
+        }
+
+        val shape = RoundedCornerShape(30.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(shape)
+                .background(Brush.linearGradient(listOf(Violet, Color(0xFFB04FD6), Pink)))
+                .padding(26.dp),
+        ) {
+            Text(lesson.langName.uppercase(), fontSize = 12.sp, letterSpacing = 2.sp, color = Color.White.copy(0.8f))
+            Spacer(Modifier.height(10.dp))
+            Text(target, fontSize = if (sentenceMode) 24.sp else 40.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, lineHeight = 46.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(if (sentenceMode) lesson.enSentence else lesson.enWord, fontSize = 14.sp, color = Color.White.copy(0.8f))
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Text("1. Listen", fontWeight = FontWeight.Bold, color = Gold)
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                if (playing) speech.stop() else {
+                    listener.cancel(); state = ListenState.Idle
+                    speech.play(listOf(Step(target, lesson.lang)), loop = false)
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+        ) { Text(if (playing) "■  Stop" else "🔊  Listen to the app", fontSize = 16.sp) }
+
+        Spacer(Modifier.height(20.dp))
+        Text("2. Now you speak", fontWeight = FontWeight.Bold, color = Gold)
+        Spacer(Modifier.height(12.dp))
+        val listening = state is ListenState.Listening
+        val pulse by rememberInfiniteTransition(label = "mic").animateFloat(
+            initialValue = 1f, targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "micScale",
+        )
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(84.dp).scale(if (listening) pulse else 1f).clip(CircleShape)
+                    .background(Brush.linearGradient(if (listening) listOf(Pink, Color(0xFFFF6B6B)) else listOf(Mint, Color(0xFF3BB3E8))))
+                    .clickable(role = Role.Button, onClick = ::onMicTap)
+                    .semantics { contentDescription = if (listening) "Stop listening" else "Speak now" },
+                contentAlignment = Alignment.Center,
+            ) { Text(if (listening) "■" else "🎤", fontSize = 32.sp, color = Color(0xFF14112B), modifier = Modifier.clearAndSetSemantics {}) }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (listening) "Listening... say it now" else "Tap the microphone and say it",
+                color = Color.White.copy(0.75f), fontSize = 14.sp,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        when (val st = state) {
+            is ListenState.Heard -> ResultCard(Pronunciation.evaluate(target, st.alternatives), target)
+            is ListenState.Failed -> GlassCard { Text(st.message, color = Color.White) }
+            else -> Unit
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun ResultCard(result: PronunciationResult, expected: String) {
+    GlassCard {
+        Text(
+            if (result.correct) "✅ Correct! Well pronounced" else "❌ Not quite right - try again",
+            fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            color = if (result.correct) Mint else Pink,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("Match: ${result.score}%", fontSize = 16.sp, color = Color.White)
+        Spacer(Modifier.height(6.dp))
+        Text("I heard: ${result.heard}", fontSize = 15.sp, color = Color.White.copy(0.85f))
+        if (!result.correct) {
+            Text("Expected: $expected", fontSize = 15.sp, color = Color.White.copy(0.85f))
+            Spacer(Modifier.height(6.dp))
+            Text("Tip: listen again, then say it slowly and clearly.", fontSize = 13.sp, color = Color.White.copy(0.6f))
+        }
+    }
+}
+
 // ---------------------------------------------------------------- more sentences
 
 @Composable
 private fun MoreScreen(vm: LessonViewModel, speech: SpeechEngine) {
     val code = vm.languageCode ?: return
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp).padding(top = 20.dp)) {
-        Title("More sentences", "Tap a card to hear it in ${Languages.nameOf(code)} and English")
+        Title("More sentences", "Words you have learned - tap a card to hear it in ${Languages.nameOf(code)} and English")
+        // Only words already taught: translating the whole catalog would hammer the free translation API.
+        val learned = remember(vm.lesson) { vm.learnedWords() }
+        val entries = remember(learned, vm.level) { Catalog.pool(vm.level).filter { it.word in learned } }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(Catalog.pool(vm.level), key = { it.word }) { entry ->
+            items(entries, key = { it.word }) { entry ->
                 val (word, sentence) = Catalog.textFor(entry, vm.register)
                 SentenceCard(vm, speech, code, word, sentence)
             }

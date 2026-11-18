@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import java.util.Locale
 
 data class Step(val text: String, val lang: String)
@@ -89,38 +90,51 @@ class SpeechEngine(
         spokenInPass = true
     }
 
-    /** Android has no official gender API, so look for "female"/"male" in voice names, else shift pitch. */
+    /**
+     * Android has no official gender API, so the gender is guessed from the voice name. Because that guess can be
+     * wrong (the old code ended up with male voices for "female"), the pitch is always shifted as well, so the two
+     * choices are guaranteed to sound different.
+     */
     private fun applyVoice(locale: Locale) {
+        val current = try { tts.voice } catch (e: Exception) { null } // voice setLanguage() just selected
         val voices = try {
-            tts.voices.orEmpty().filter { it.locale.language == locale.language }
+            tts.voices.orEmpty().filter {
+                it.locale.language == locale.language && "notInstalled" !in it.features
+            }
         } catch (e: Exception) {
             emptyList()
         }
-        fun isFemale(v: android.speech.tts.Voice): Boolean? {
-            val n = v.name.lowercase() + " " + v.features.joinToString(" ").lowercase()
-            return when {
-                n.contains("female") -> true
-                n.contains("male") -> false
-                // Google TTS names look like "en-us-x-iom-local"; these variant codes are known male voices.
-                MALE_VARIANTS.any { n.contains("-x-$it-") } -> false
-                else -> null
-            }
-        }
-        // Female: any voice not known to be male (most default voices are female). Male: only known male voices.
-        val match = voices.firstOrNull { if (female) isFemale(it) != false else isFemale(it) == false }
+        // Same region as the voice the engine picked for this language first (keeps the accent), offline voices first.
+        val candidates = voices.sortedWith(
+            compareByDescending<Voice> { current != null && it.locale == current.locale }
+                .thenBy { it.isNetworkConnectionRequired }
+                .thenBy { it.name },
+        )
+        val wanted = if (female) Gender.FEMALE else Gender.MALE
+        val match = candidates.firstOrNull { genderOf(it) == wanted }
+            ?: candidates.firstOrNull { genderOf(it) == Gender.UNKNOWN }
+            ?: if (female) null else candidates.firstOrNull { it.name != current?.name } // at least a different voice
         if (match != null) {
-            tts.voice = match
-            tts.setPitch(1.0f)
-        } else {
-            // Unknown gender: keep the language's own default voice (setLanguage() in run() just reset it).
-            // Never use tts.defaultVoice here - that is the device-language voice and mispronounces other languages.
-            tts.setPitch(if (female) 1.0f else 0.6f)
+            try { tts.voice = match } catch (e: Exception) { /* keep the language default */ }
         }
+        // A voice whose name states its gender needs no help; a guessed one gets a clear pitch shift.
+        val confirmed = match != null && explicitGender(match) == wanted
+        tts.setPitch(
+            when {
+                confirmed -> 1.0f
+                female -> FEMALE_PITCH
+                else -> MALE_PITCH
+            },
+        )
         tts.setSpeechRate(0.85f) // slow & gentle
     }
 
+    private fun explicitGender(v: Voice) = VoiceGender.explicit(v.name, v.features)
+    private fun genderOf(v: Voice) = VoiceGender.of(v.name, v.features)
+
     private companion object {
-        val MALE_VARIANTS = setOf("iol", "iom", "tpd", "frb", "gbd", "gbb", "dea", "deb", "ese", "esd", "itb", "itd")
+        const val FEMALE_PITCH = 1.15f
+        const val MALE_PITCH = 0.8f
     }
 
     fun stop() {

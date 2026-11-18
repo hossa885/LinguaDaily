@@ -15,7 +15,9 @@ import androidx.core.content.ContextCompat
 import language.learning.MainActivity
 import language.learning.R
 import language.learning.data.Catalog
+import language.learning.data.DailyWord
 import language.learning.data.Store
+import java.time.LocalDate
 import java.util.Calendar
 
 object Reminders {
@@ -48,7 +50,6 @@ object Reminders {
     fun notifyLesson(ctx: Context, hour: Int) {
         val store = Store(ctx)
         if (store.language == null) return // user has not picked a language yet
-        store.counter = store.counter + 1 // a new lesson is due
 
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
@@ -59,9 +60,9 @@ object Reminders {
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val pool = Catalog.pool(store.level)
-        val word = Catalog.textFor(pool[store.counter % pool.size], store.register).first
-        val title = if (hour < 12) "Good morning! Your new word is ready" else "Good evening! Your new word is ready"
+        // One new word per day: the evening reminder shows the same word as the morning one.
+        val word = Catalog.textFor(DailyWord.forDate(store, LocalDate.now()), store.register).first
+        val title = if (hour < 12) "Good morning! Your new word is ready" else "Good evening! Time to practise today's word"
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)

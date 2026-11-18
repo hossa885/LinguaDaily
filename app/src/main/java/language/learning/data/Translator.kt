@@ -91,7 +91,9 @@ class Translator(context: Context) {
 
     private fun store(key: String, value: String) {
         val edit = cache.edit()
-        if (cache.all.size >= MAX_CACHE_ENTRIES) edit.clear() // simple bound so the cache cannot grow forever
+        val keys = cache.all.keys
+        // Bound the cache, but drop only half of it so a full cache does not lose everything at once.
+        if (keys.size >= MAX_CACHE_ENTRIES) keys.take(keys.size / 2).forEach { edit.remove(it) }
         edit.putString(key, value).apply()
     }
 
